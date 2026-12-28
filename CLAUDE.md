@@ -44,8 +44,21 @@ The bare repo's `post-receive` hook runs:
 ## Server
 
 - Host: `root@27.254.144.62` (Ubuntu, hostname `smoootsv1`), key-based SSH (no password).
-- Web root: `/var/www/ourapp/public`, served by **nginx** → PHP 8.1-FPM.
+- On this dev PC the server key is `~/.ssh/id_ed25519_ppc` (no passphrase), selected for this host in `~/.ssh/config`. The older `~/.ssh/id_ed25519` has a forgotten passphrase and is unusable.
+- Web root: `/var/www/ourapp/public`, served by **nginx** (port 80 only; **Cloudflare** in front terminates HTTPS) → PHP 8.1-FPM. Site config: `/etc/nginx/sites-available/mysite`.
 - **Production database is `db_22oct`** (different from local `db_nov3`). Never assume a migration run locally has run on prod — check separately.
+
+## Product images (ERP image proxy)
+
+Product photos live on the ERP server (`http://1.1.220.113:7000/Images/items/<item_code>/04_<item_code>.JPG`, plain HTTP). The site serves them through its own domain:
+
+`https://shop-prempracha.com/erp-img/items/<item_code>/04_<item_code>.JPG`
+
+- **nginx proxy:** `location ^~ /erp-img/` in `/etc/nginx/sites-available/mysite` does `proxy_pass http://1.1.220.113:7000/Images/`. Disk cache zone `erp_img` is defined in `/etc/nginx/conf.d/erp-img-cache.conf` (`/var/cache/nginx/erp_img`, max 1 GB, 30 days). Cloudflare sits in front of the site and caches the images too.
+- **The URL is not in the code.** `p_products.image` (also `p_products_new.image`, `p_products_upload.webimage`) is a **STORED GENERATED column** built from `item_code`. It cannot be changed with `UPDATE`; change the formula with `ALTER TABLE ... MODIFY COLUMN image varchar(2000) GENERATED ALWAYS AS (concat(...)) STORED`.
+- Both `db_22oct` (prod) and `db_nov3` (local) use the `/erp-img/` formula, so local dev loads images from the live site's proxy.
+- **Do not use `images.weserv.nl`** (the old proxy). Since Dec 2026 it refuses to fetch from `1.1.220.113:7000` ("hostname of the origin is unresolvable"). Old table copies (`p_products_old`, `_t1`, `_t2`, `_test2`) still carry the weserv formula and are unused.
+- To refresh a changed photo: delete it from `/var/cache/nginx/erp_img` (or clear the folder) and purge it in Cloudflare.
 
 ## Conventions
 
