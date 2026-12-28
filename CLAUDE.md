@@ -54,6 +54,41 @@ Product photos live on the ERP server (`http://1.1.220.113:7000/Images/items/<it
 
 `https://shop-prempracha.com/erp-img/items/<item_code>/04_<item_code>.JPG`
 
+Request flow (the ERP server is only contacted when neither cache has a copy):
+
+```
+ Visitor's browser
+        │  HTTPS   shop-prempracha.com/erp-img/items/…JPG
+        ▼
+ Cloudflare ─────────────────── has a copy? ──yes──► sends image back
+        │  no
+        ▼
+ VPS 27.254.144.62
+ nginx  location /erp-img/ ──── copy in disk cache? ──yes──► sends image back
+ (cache: max 1 GB, 30 days)
+        │  no
+        │  HTTP   1.1.220.113:7000/Images/items/…JPG
+        ▼
+ ERP server ─────────────────── original photos (never copied in bulk)
+        │
+        ▼
+ image returns up the chain; nginx and Cloudflare each keep a copy
+```
+
+Where the page gets the address:
+
+```
+ p_products.item_code = F33AAO2002B427
+        │  formula in the generated "image" column
+        ▼
+ https://shop-prempracha.com/erp-img/items/F33AAO2002B427/04_F33AAO2002B427.JPG
+        │
+        ▼
+ Blade renders it as <img src="…">
+```
+
+Uncached images break if the ERP server is unreachable; cached ones keep working.
+
 - **nginx proxy:** `location ^~ /erp-img/` in `/etc/nginx/sites-available/mysite` does `proxy_pass http://1.1.220.113:7000/Images/`. Disk cache zone `erp_img` is defined in `/etc/nginx/conf.d/erp-img-cache.conf` (`/var/cache/nginx/erp_img`, max 1 GB, 30 days). Cloudflare sits in front of the site and caches the images too.
 - **The URL is not in the code.** `p_products.image` (also `p_products_new.image`, `p_products_upload.webimage`) is a **STORED GENERATED column** built from `item_code`. It cannot be changed with `UPDATE`; change the formula with `ALTER TABLE ... MODIFY COLUMN image varchar(2000) GENERATED ALWAYS AS (concat(...)) STORED`.
 - Both `db_22oct` (prod) and `db_nov3` (local) use the `/erp-img/` formula, so local dev loads images from the live site's proxy.
